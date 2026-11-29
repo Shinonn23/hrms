@@ -23,16 +23,11 @@ STATUTORY_TYPES = (REGULAR_WAGE, INCOME_TAX, SSO_EMPLOYEE, SSO_EMPLOYER, PVD_EMP
 PAYROLL_PERMLEVEL = 1
 PAYROLL_ROLES = ("HR Manager", "Payroll Manager")
 
-# Employee numbers: the Buddhist-era year and the month of the Date of Joining and a running number of that month, as
-# in 6810001 (YY-BE 68, month 10, number 001). The parts are those of hrms.regional.thailand.naming.
-EMPLOYEE_SERIES = "YY-BE.MM-BE.###"
-
 # Thai salutations, next to the English ones of ERPNext (Mr, Mrs, Ms...).
 THAI_SALUTATIONS = ("นาย", "นาง", "นางสาว")
 
 # (doctype, fieldname, property, value, property type)
 PROPERTY_SETTERS = (
-	("Employee", "naming_series", "options", EMPLOYEE_SERIES, "Text"),
 	# the signature is made in a popup (Sign / Re-sign button), so the field itself only shows it
 	("Employee", "signature", "read_only", 1, "Check"),
 )

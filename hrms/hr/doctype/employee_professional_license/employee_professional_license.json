@@ -62,9 +62,5 @@
   {"fieldname": "reminder_30_days_sent_on", "fieldtype": "Datetime", "label": "30 Day Reminder Sent On", "hidden": 1, "read_only": 1},
   {"fieldname": "reminder_7_days_sent_on", "fieldtype": "Datetime", "label": "7 Day Reminder Sent On", "hidden": 1, "read_only": 1}
  ],
- "permissions": [
-  {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "report": 1, "export": 1, "print": 1, "email": 1, "share": 1},
-  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "report": 1, "export": 1, "print": 1, "email": 1, "share": 1},
-  {"role": "Employee", "read": 1, "write": 1, "create": 1}
- ]
+ "permissions": []
 }
