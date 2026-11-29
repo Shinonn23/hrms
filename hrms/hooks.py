@@ -104,7 +104,6 @@ jinja = {
 after_install = "hrms.install.after_install"
 after_migrate = [
 	"hrms.setup.update_select_perm_after_install",
-	"hrms.regional.thailand.setup.after_migrate",
 ]
 
 # Naming series parts of the Thai calendar (hrms/regional/thailand/naming.py): the series YY-BE.MM-BE.### makes 6810001
@@ -284,7 +283,6 @@ scheduler_events = {
 	"daily": [
 		"hrms.controllers.employee_reminders.send_birthday_reminders",
 		"hrms.controllers.employee_reminders.send_work_anniversary_reminders",
-		"hrms.hr.doctype.employee_professional_license.employee_professional_license.send_license_expiry_reminders",
 		"hrms.hr.doctype.daily_work_summary_group.daily_work_summary_group.send_summary",
 		"hrms.hr.doctype.interview.interview.send_daily_feedback_reminder",
 		"hrms.hr.doctype.shift_assignment.shift_assignment.mark_expired_shift_assignments_as_inactive",
