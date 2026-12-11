@@ -63,6 +63,16 @@ class LeaveAcrossAllocationsError(frappe.ValidationError):
 
 from frappe.model.document import Document
 
+WITHDRAWN_STATE = "Leave Withdrawn"
+
+
+def without_withdrawn_leaves(query, leave_application):
+	"""A withdrawn request retains its draft docstatus for the workflow history."""
+	if frappe.get_meta("Leave Application").has_field("workflow_state"):
+		state = leave_application.workflow_state
+		return query.where(state.isnull() | (state != WITHDRAWN_STATE))
+	return query
+
 
 class LeaveApplication(Document):
 	def get_feed(self):
@@ -473,7 +483,7 @@ class LeaveApplication(Document):
 			self.name = "New Leave Application"
 
 		LeaveApplication = frappe.qb.DocType("Leave Application")
-		overlapping_applications = (
+		query = (
 			frappe.qb.from_(LeaveApplication)
 			.select(
 				LeaveApplication.name,
@@ -494,7 +504,8 @@ class LeaveApplication(Document):
 				& (LeaveApplication.from_date <= self.to_date)
 				& (LeaveApplication.name != self.name)
 			)
-		).run(as_dict=1)
+		)
+		overlapping_applications = without_withdrawn_leaves(query, LeaveApplication).run(as_dict=1)
 
 		self_half_days = self.get_half_day_dates()
 		for d in overlapping_applications:
@@ -536,7 +547,7 @@ class LeaveApplication(Document):
 
 	def get_total_leaves_on_half_day(self, half_day_date):
 		LeaveApplication = frappe.qb.DocType("Leave Application")
-		leave_count_on_half_day_date = (
+		query = (
 			frappe.qb.from_(LeaveApplication)
 			.select(Count(LeaveApplication.name))
 			.where(
@@ -551,7 +562,8 @@ class LeaveApplication(Document):
 				)
 				& (LeaveApplication.name != self.name)
 			)
-		).run()[0][0]
+		)
+		leave_count_on_half_day_date = without_withdrawn_leaves(query, LeaveApplication).run()[0][0]
 
 		return leave_count_on_half_day_date * 0.5
 
@@ -577,18 +589,20 @@ class LeaveApplication(Document):
 
 	def get_consecutive_leave_details(self) -> dict:
 		leave_applications = set()
+		filters = {
+			"employee": self.employee,
+			"leave_type": self.leave_type,
+			"docstatus": ["!=", 2],
+		}
+		if frappe.get_meta("Leave Application").has_field("workflow_state"):
+			filters["workflow_state"] = ["!=", WITHDRAWN_STATE]
 
 		def _get_first_from_date(reference_date):
 			"""gets `from_date` of first leave application from previous consecutive leave applications"""
 			prev_date = add_days(reference_date, -1)
 			application = frappe.db.get_value(
 				"Leave Application",
-				{
-					"employee": self.employee,
-					"leave_type": self.leave_type,
-					"to_date": prev_date,
-					"docstatus": ["!=", 2],
-				},
+				{**filters, "to_date": prev_date},
 				["name", "from_date"],
 				as_dict=True,
 			)
@@ -602,12 +616,7 @@ class LeaveApplication(Document):
 			next_date = add_days(reference_date, 1)
 			application = frappe.db.get_value(
 				"Leave Application",
-				{
-					"employee": self.employee,
-					"leave_type": self.leave_type,
-					"from_date": next_date,
-					"docstatus": ["!=", 2],
-				},
+				{**filters, "from_date": next_date},
 				["name", "to_date"],
 				as_dict=True,
 			)
@@ -1202,9 +1211,12 @@ def get_leaves_pending_approval_for_period(
 	employee: str, leave_type: str, from_date: datetime.date, to_date: datetime.date
 ) -> float:
 	"""Returns leaves that are pending for approval"""
+	filters = {"employee": employee, "leave_type": leave_type, "docstatus": 0}
+	if frappe.get_meta("Leave Application").has_field("workflow_state"):
+		filters["workflow_state"] = ["!=", WITHDRAWN_STATE]
 	leaves = frappe.get_all(
 		"Leave Application",
-		filters={"employee": employee, "leave_type": leave_type, "docstatus": 0},
+		filters=filters,
 		or_filters={
 			"from_date": ["between", (from_date, to_date)],
 			"to_date": ["between", (from_date, to_date)],
@@ -1421,7 +1433,7 @@ def is_lwp(leave_type):
 def get_events(start: str, end: str, filters: str | None = None) -> list[dict]:
 	import json
 
-	filters = json.loads(filters)
+	filters = json.loads(filters or "[]")
 	for idx, filter in enumerate(filters):
 		# taking relevant fields from the list [doctype, fieldname, condition, value, hidden]
 		filters[idx] = filter[1:-1]
@@ -1439,7 +1451,7 @@ def get_events(start: str, end: str, filters: str | None = None) -> list[dict]:
 		company = frappe.db.get_single_value("Global Defaults", "default_company")
 
 	# show department leaves for employee
-	if "Employee" in frappe.get_roles():
+	if "Employee" in frappe.get_roles() and not frappe.get_hooks("leave_employee_scope"):
 		add_department_leaves(events, start, end, employee, company)
 
 	add_leaves(events, start, end, filters)
@@ -1468,6 +1480,8 @@ def add_leaves(events, start, end, filters=None):
 			["docstatus", "<", 2],
 		]
 	)
+	if frappe.get_meta("Leave Application").has_field("workflow_state"):
+		filters.append(["workflow_state", "!=", WITHDRAWN_STATE])
 
 	fields = [
 		"name",
@@ -1478,7 +1492,7 @@ def add_leaves(events, start, end, filters=None):
 		"leave_type",
 	]
 
-	show_leaves_of_all_members = frappe.db.get_single_value(
+	show_leaves_of_all_members = not frappe.get_hooks("leave_employee_scope") and frappe.db.get_single_value(
 		"HR Settings", "show_leaves_of_all_department_members_in_calendar"
 	)
 	if cint(show_leaves_of_all_members):
@@ -1589,6 +1603,12 @@ def on_doctype_update():
 
 
 def validate_leave_access(employee, leave_application=None):
+	if frappe.get_hooks("leave_employee_scope"):
+		scope = get_leave_employee_scope()
+		if scope is not None and employee not in scope:
+			frappe.throw(_("Not permitted"), frappe.PermissionError)
+		return
+
 	employee_user = frappe.db.get_value("Employee", employee, "user_id")
 
 	if (
@@ -1601,3 +1621,21 @@ def validate_leave_access(employee, leave_application=None):
 		)
 	):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def get_leave_employee_scope():
+	scope = None
+	for handler in frappe.get_hooks("leave_employee_scope"):
+		employees = frappe.get_attr(handler)()
+		if employees is not None:
+			scope = set(employees) if scope is None else scope & set(employees)
+	return scope
+
+
+def apply_leave_employee_scope(filters):
+	scope = get_leave_employee_scope()
+	if scope is None:
+		return
+	if employee := filters.get("name"):
+		scope &= {employee}
+	filters["name"] = ("in", sorted(scope))
