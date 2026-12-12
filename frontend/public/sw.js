@@ -12,49 +12,31 @@ cleanupOutdatedCaches()
 
 const jsonConfig = new URL(location).searchParams.get("config")
 
+// Foreground and background notifications both carry the same destination.
+// Keep the worker alive until the browser opens the original task or document.
+self.addEventListener("notificationclick", (event) => {
+	const link = event.notification.data?.url || event.action
+	if (!link) return
+	const url = new URL(link, self.location.origin)
+	if (url.origin !== self.location.origin) return
+	event.stopImmediatePropagation()
+	event.notification.close()
+	event.waitUntil(clients.openWindow(url.href))
+})
+
 // Firebase config initialization
 try {
 	const firebaseApp = initializeApp(JSON.parse(jsonConfig))
 	const messaging = getMessaging(firebaseApp)
 
-	function isChrome() {
-		return navigator.userAgent.toLowerCase().includes("chrome")
-	}
-
-	onBackgroundMessage(messaging, (payload) => {
-		const notificationTitle = payload.data.title
-		let notificationOptions = {
-			body: payload.data.body || "",
-		}
-		if (payload.data.notification_icon) {
-			notificationOptions["icon"] = payload.data.notification_icon
-		}
-		if (isChrome()) {
-			notificationOptions["data"] = {
-				url: payload.data.click_action,
-			}
-		} else {
-			if (payload.data.click_action) {
-				notificationOptions["actions"] = [
-					{
-						action: payload.data.click_action,
-						title: "View Details",
-					},
-				]
-			}
-		}
-		self.registration.showNotification(notificationTitle, notificationOptions)
-	})
-
-	if (isChrome()) {
-		self.addEventListener("notificationclick", (event) => {
-			event.stopImmediatePropagation()
-			event.notification.close()
-			if (event.notification.data && event.notification.data.url) {
-				clients.openWindow(event.notification.data.url)
-			}
+	onBackgroundMessage(messaging, ({ data }) => {
+		if (!data?.title) return
+		return self.registration.showNotification(data.title, {
+			body: data.body || "",
+			icon: data.notification_icon,
+			data: { url: data.click_action },
 		})
-	}
+	})
 } catch (error) {
 	console.log("Failed to initialize Firebase", error)
 }
