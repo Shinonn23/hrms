@@ -108,6 +108,9 @@ class TestEmployeeLeaveBalance(HRMSTestSuite):
 
 		self.assertEqual(report[1], expected_data)
 
+		filters.date = add_days(leave_application2.from_date, -1)
+		self.assertEqual(execute(filters)[1][0][-1], allocation2.new_leaves_allocated)
+
 	@assign_holiday_list("_Test Emp Balance Holiday List", "_Test Company")
 	def test_get_leave_balance_near_alloc_expiry(self):
 		frappe.get_doc(test_records[0]).insert()

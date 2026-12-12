@@ -11,6 +11,7 @@ from frappe.utils import add_days, cint, flt, getdate
 
 from hrms.hr.doctype.leave_allocation.leave_allocation import get_previous_allocation
 from hrms.hr.doctype.leave_application.leave_application import (
+	apply_leave_employee_scope,
 	get_leave_balance_on,
 	get_leaves_for_period,
 )
@@ -84,20 +85,21 @@ def get_columns() -> list[dict]:
 	]
 
 
-def get_data(filters: Filters) -> list:
+def get_data(filters: Filters, employees: list[dict] | None = None) -> list:
 	leave_types = get_leave_types()
-	active_employees = get_employees(filters)
-	pairs_with_entries = get_pairs_with_ledger_entries(active_employees, filters.to_date)
+	if employees is None:
+		employees = get_employees(filters)
+	pairs_with_entries = get_pairs_with_ledger_entries(employees, filters.to_date)
 
-	precision = cint(frappe.db.get_single_value("System Settings", "float_precision"))
-	consolidate_leave_types = len(active_employees) > 1 and filters.consolidate_leave_types
+	precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
+	consolidate_leave_types = len(employees) > 1 and filters.consolidate_leave_types
 
 	data = []
 
 	for leave_type in leave_types:
 		rows = []
 
-		for employee in active_employees:
+		for employee in employees:
 			if (employee.name, leave_type) not in pairs_with_entries:
 				continue
 
@@ -183,6 +185,7 @@ def get_employees(filters: Filters) -> list[dict]:
 	if filters.get("employee_status"):
 		conditions["status"] = filters.get("employee_status")
 
+	apply_leave_employee_scope(conditions)
 	return frappe.get_list(
 		"Employee",
 		filters=conditions,

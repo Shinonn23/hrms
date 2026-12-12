@@ -12,7 +12,6 @@ from frappe.model import naming
 
 from hrms import hooks
 from hrms.patches.v16_0 import move_thailand_provident_fund_rate_to_assignment as move_rates
-from hrms.patches.v16_0 import use_thailand_employee_series as use_series
 from hrms.regional.thailand import constants
 from hrms.regional.thailand import naming as thai_naming
 from hrms.regional.thailand import setup as thai_setup
@@ -218,54 +217,19 @@ class TestEmployeeNumber(TestCase):
 		self.assertEqual(thai_naming.buddhist_year(datetime(2025, 10, 1)), 2568)
 
 	def test_the_employee_number_follows_the_date_of_joining(self):
-		self.assertEqual(constants.EMPLOYEE_SERIES, "YY-BE.MM-BE.###")
 		joined = frappe._dict(date_of_joining="2025-10-01")
 		# today is October 2026, the employee joined in October 2025: 68, 10
-		self.assertEqual(self.parse(constants.EMPLOYEE_SERIES, joined), "6810001")
+		self.assertEqual(self.parse("YY-BE.MM-BE.###", joined), "6810001")
 		self.assertEqual(
-			self.parse(constants.EMPLOYEE_SERIES, frappe._dict(date_of_joining="2026-01-15")), "6901001"
+			self.parse("YY-BE.MM-BE.###", frappe._dict(date_of_joining="2026-01-15")), "6901001"
 		)
-		self.assertEqual(self.parse(constants.EMPLOYEE_SERIES), "6910001")
+		self.assertEqual(self.parse("YY-BE.MM-BE.###"), "6910001")
 
-	def test_the_series_is_the_only_option_of_the_employee_series_field(self):
-		setters = {(d, f, p): v for d, f, p, v, _ in constants.PROPERTY_SETTERS}
-		self.assertEqual(setters[("Employee", "naming_series", "options")], constants.EMPLOYEE_SERIES)
+	def test_the_fork_leaves_the_employee_series_option_to_site_apps(self):
+		self.assertFalse(
+			any((d, f, p) == ("Employee", "naming_series", "options") for d, f, p, _, _ in constants.PROPERTY_SETTERS)
+		)
 
-	def test_every_employee_still_on_the_old_series_gets_the_new_one(self):
-		db = Mock()
-		db.table_exists.return_value = True
-		db.get_value.return_value = None
-		frappe_mock = Mock(db=db, get_all=Mock(return_value=["6810001", "6810007", "6910002", "C6707001"]))
-		with (
-			patch.object(use_series, "frappe", frappe_mock),
-			patch.object(use_series, "make_property_setters") as setters,
-		):
-			use_series.execute()
-		setters.assert_called_once()
-		calls = [(c.args[0], c.args[1]) for c in db.sql.call_args_list]
-		self.assertIn("update `tabEmployee` set naming_series", calls[0][0])
-		self.assertEqual(calls[0][1][0], constants.EMPLOYEE_SERIES)
-
-	def test_the_counter_of_each_month_is_set_to_the_highest_number_that_exists(self):
-		names = ["6810001", "6810007", "6910002", "C6707001", "CD-EMP-0059", "DUMMY-01"]
-		self.assertEqual(use_series.highest_numbers(names), {"6810": 7, "6910": 2})
-
-	def test_a_counter_is_raised_and_never_lowered(self):
-		db = Mock()
-		with patch.object(use_series, "frappe", Mock(db=db)):
-			db.get_value.return_value = 3
-			use_series.raise_counter("6810", 7)
-			self.assertIn("update `tabSeries`", db.sql.call_args.args[0])
-			db.sql.reset_mock()
-			db.get_value.return_value = 9
-			use_series.raise_counter("6810", 7)
-			db.sql.assert_not_called()
-			db.get_value.return_value = None
-			use_series.raise_counter("6910", 2)
-			self.assertIn("insert into `tabSeries`", db.sql.call_args.args[0])
-
-
-class TestEmployeeNameLayout(TestCase):
 	def test_the_thai_name_block_comes_before_the_english_one_and_the_basics_after(self):
 		order = field_order(ERPNEXT / "setup/doctype/employee/employee.json")
 		thai = ["naming_series", "salutation", "first_name", "middle_name", "last_name", "employee_name"]
@@ -302,6 +266,8 @@ class TestMigrateWritesSchemaOnly(TestCase):
 			patch.object(thai_setup, "make_salutations"),
 			patch.object(frappe, "clear_cache"),
 			patch.object(frappe, "db", Mock(exists=Mock(return_value=False))),
+			patch.object(frappe, "get_hooks", return_value=[]),
+			patch.object(frappe, "get_doc"),
 		]
 		self.mocks = [item.start() for item in patches]
 		for item in patches:
@@ -322,18 +288,28 @@ class TestMigrateWritesSchemaOnly(TestCase):
 		self.setup.after_migrate()
 		self.assertEqual(self.make_setter.call_count, len(constants.PROPERTY_SETTERS))
 
-	def test_the_patch_still_writes_the_series_over_a_site_value(self):
+	def test_explicit_localization_setup_can_update_its_property_setters(self):
 		frappe.db.exists.return_value = True
 		self.setup.make_property_setters()
 		self.assertEqual(self.make_setter.call_count, len(constants.PROPERTY_SETTERS))
 
 	def test_the_rights_are_given_once_at_install(self):
 		self.setup.after_install()
+		self.assertEqual(frappe.get_doc.return_value.insert.call_count, len(constants.PAYROLL_ROLES))
 		self.assertEqual(self.add_permission.call_count, len(constants.PAYROLL_ROLES))
 		self.assertEqual(self.update_permission.call_count, 2 * len(constants.PAYROLL_ROLES))
 
-	def test_the_hooks_run_the_migrate_and_install_entry_points(self):
-		self.assertIn("hrms.regional.thailand.setup.after_migrate", hooks.after_migrate)
+	def test_a_managed_site_keeps_regional_defaults_without_bootstrap_rights(self):
+		frappe.get_hooks.return_value = [True]
+		self.setup.after_install()
+		frappe.get_hooks.assert_called_once_with("manages_employee_payroll_permissions")
+		self.assertEqual(self.make_setter.call_count, len(constants.PROPERTY_SETTERS))
+		self.setup.make_salutations.assert_called_once_with()
+		self.add_permission.assert_not_called()
+		self.update_permission.assert_not_called()
+
+	def test_native_install_does_not_activate_site_localization(self):
+		self.assertNotIn("hrms.regional.thailand.setup.after_migrate", hooks.after_migrate)
 		from hrms import install
 
-		self.assertIs(install.setup_thailand, self.setup.after_install)
+		self.assertFalse(hasattr(install, "setup_thailand"))

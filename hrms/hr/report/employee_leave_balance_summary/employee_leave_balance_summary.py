@@ -4,15 +4,14 @@
 
 import frappe
 from frappe import _
+from frappe.utils import get_year_start
 
-from hrms.hr.doctype.leave_application.leave_application import get_leave_details
+from hrms.hr.report.employee_leave_balance import employee_leave_balance
+from hrms.hr.utils import get_leave_period
 
 
 def execute(filters=None):
-	LeaveType = frappe.qb.DocType("Leave Type")
-	leave_types = (
-		frappe.qb.from_(LeaveType).select(LeaveType.name).orderby(LeaveType.name, order=frappe.qb.asc)
-	).run(pluck="name")
+	leave_types = employee_leave_balance.get_leave_types()
 
 	columns = get_columns(leave_types)
 	data = get_data(filters, leave_types)
@@ -33,41 +32,25 @@ def get_columns(leave_types):
 	return columns
 
 
-def get_conditions(filters):
-	conditions = {
-		"company": filters.company,
-	}
-	if filters.get("employee_status"):
-		conditions.update({"status": filters.get("employee_status")})
-	if filters.get("department"):
-		conditions.update({"department": filters.get("department")})
-	if filters.get("employee"):
-		conditions.update({"employee": filters.get("employee")})
-
-	return conditions
-
-
 def get_data(filters, leave_types):
-	conditions = get_conditions(filters)
-
-	active_employees = frappe.get_list(
-		"Employee",
-		filters=conditions,
-		fields=["name", "employee_name", "department", "user_id"],
+	periods = get_leave_period(filters.date, filters.date, filters.company)
+	detail_filters = frappe._dict(
+		filters,
+		from_date=periods[0].from_date if periods else get_year_start(filters.date),
+		to_date=filters.date,
+		consolidate_leave_types=False,
 	)
-
-	data = []
-	for employee in active_employees:
-		row = [employee.name, employee.employee_name, employee.department]
-		available_leave = get_leave_details(employee.name, filters.date)
-		for leave_type in leave_types:
-			remaining = 0
-			if leave_type in available_leave["leave_allocation"]:
-				# opening balance
-				remaining = available_leave["leave_allocation"][leave_type]["remaining_leaves"]
-
-			row += [remaining]
-
-		data.append(row)
-
-	return data
+	employees = employee_leave_balance.get_employees(detail_filters)
+	balances = {
+		(row.employee, row.leave_type): row.closing_balance
+		for row in employee_leave_balance.get_data(detail_filters, employees)
+	}
+	return [
+		[
+			employee.name,
+			employee.employee_name,
+			employee.department,
+			*(balances.get((employee.name, leave_type), 0) for leave_type in leave_types),
+		]
+		for employee in employees
+	]
