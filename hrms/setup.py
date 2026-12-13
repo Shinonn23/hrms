@@ -232,8 +232,6 @@ def get_custom_fields():
 				"insert_after": "employee_advance_account",
 			},
 			{
-				"fetch_from": "department.payroll_cost_center",
-				"fetch_if_empty": 1,
 				"fieldname": "payroll_cost_center",
 				"fieldtype": "Link",
 				"label": _("Payroll Cost Center"),
@@ -490,7 +488,6 @@ def get_post_install_patches():
 		"erpnext.patches.v13_0.set_company_in_leave_ledger_entry",
 		"erpnext.patches.v13_0.rename_stop_to_send_birthday_reminders",
 		"erpnext.patches.v13_0.set_training_event_attendance",
-		"erpnext.patches.v14_0.set_payroll_cost_centers",
 		"erpnext.patches.v13_0.update_employee_advance_status",
 		"erpnext.patches.v13_0.update_expense_claim_status_for_paid_advances",
 		"erpnext.patches.v14_0.delete_employee_transfer_property_doctype",

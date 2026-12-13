@@ -261,8 +261,6 @@
   },
   {
    "allow_on_submit": 1,
-   "fetch_from": "company.cost_center",
-   "fetch_if_empty": 1,
    "fieldname": "cost_center",
    "fieldtype": "Link",
    "label": "Cost Center",
