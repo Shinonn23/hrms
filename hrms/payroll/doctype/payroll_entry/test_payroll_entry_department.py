@@ -65,7 +65,6 @@ class TestPayrollEntryDepartment(unittest.TestCase):
 			_advance_deduction_entries=[],
 			get_salary_components=lambda component_type: [frappe._dict(row) for row in slip_rows],
 			get_advance_deductions=lambda component_type, rows: {},
-			get_payroll_cost_centers_for_employee=lambda employee, salary_structure: {"Main": 100},
 			get_salary_component_account=lambda component: {
 				"Basic": "Salary",
 				"Bonus": "Salary",
@@ -322,15 +321,17 @@ class TestPayrollEntryDepartmentBank(unittest.TestCase):
 
 	def test_employee_wise_payable_debits_carry_the_department_and_balance(self):
 		entry = self.bank_entry(
+			cost_center=None,
 			employee_based_payroll_payable_entries={
 				"E1": {"earnings": 100.01, "deductions": 10.02, "department": "Lab", "salary_structure": "S"},
 				"E2": {"earnings": 70.03, "deductions": 0, "salary_structure": "S"},
 			},
-			get_payroll_cost_centers_for_employee=lambda employee, structure: {"A": 33.33, "B": 66.67},
 		)
 		entry.set_accounting_entries_for_bank_entry(160.02, "salaries", True)
 		accounts = entry.booked["accounts"]
 		debit_rows = [row for row in accounts if row["account"] == "Payroll Payable"]
+		self.assertEqual(len(debit_rows), 2)
+		self.assertTrue(all(not row.get("cost_center") for row in accounts))
 		self.assertEqual({row["department"] for row in debit_rows if row["party"] == "E1"}, {"Lab"})
 		self.assertTrue(all("department" not in row for row in debit_rows if row["party"] == "E2"))
 		bank = next(row for row in accounts if row["account"] == "Bank")
@@ -344,6 +345,7 @@ class TestPayrollEntryDepartmentBank(unittest.TestCase):
 			190.05, "salaries", False, {"Lab": 100.01, "Sales": 70.03, None: 20.01}
 		)
 		accounts = entry.booked["accounts"]
+		self.assertEqual({row["cost_center"] for row in accounts}, {"Main"})
 		debit_rows = [row for row in accounts if row["account"] == "Payroll Payable"]
 		self.assertEqual({row.get("department") for row in debit_rows}, {"Lab", "Sales", None})
 		self.assertEqual(
@@ -413,7 +415,6 @@ class TestPayrollEntryDepartmentBank(unittest.TestCase):
 			slip("E1", "Lab", "Tax", "deductions", 10.02),
 			slip("E2", "Sales", "Basic", "earnings", 70.03),
 		]
-		entry.get_payroll_cost_centers_for_employee = lambda employee, structure: {"A": 33.33, "B": 66.67}
 		entry.check_permission = lambda permission: None
 		db = MagicMock()
 		db.get_value.side_effect = lambda doctype, name, field, **kwargs: {

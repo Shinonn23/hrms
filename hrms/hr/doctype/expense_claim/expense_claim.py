@@ -477,14 +477,6 @@ class ExpenseClaim(AccountsController):
 			)
 
 	def validate_account_details(self):
-		for data in self.expenses:
-			if not data.cost_center:
-				frappe.throw(
-					_("Row {0}: {1} is required in the expenses table to book an expense claim.").format(
-						data.idx, frappe.bold(_("Cost Center"))
-					)
-				)
-
 		for data in self.advances:
 			self.validate_advance_linkage(data)
 
@@ -692,9 +684,7 @@ def get_outstanding_amount_for_claim(claim):
 @frappe.whitelist()
 def get_expense_claim_account_and_cost_center(expense_claim_type: str, company: str) -> dict:
 	data = get_expense_claim_account(expense_claim_type, company)
-	cost_center = erpnext.get_default_cost_center(company)
-
-	return {"account": data.get("account"), "cost_center": cost_center}
+	return {"account": data.get("account"), "cost_center": None}
 
 
 @frappe.whitelist()
@@ -829,7 +819,6 @@ def get_expense_claim(employee_advance: str | dict) -> Document:
 		employee_advance = frappe.get_doc("Employee Advance", employee_advance)
 
 	company = employee_advance.company
-	default_cost_center = frappe.get_cached_value("Company", company, "cost_center")
 
 	expense_claim = frappe.new_doc("Expense Claim")
 	expense_claim.company = company
@@ -840,7 +829,6 @@ def get_expense_claim(employee_advance: str | dict) -> Document:
 		if employee_advance.currency == erpnext.get_company_currency(company)
 		else None
 	)
-	expense_claim.cost_center = default_cost_center
 	# The advance is allocated in the Advances table; the claim is not "paid by the company" unless the user
 	# ticks Is Paid (it would need a Mode of Payment and fail the approver's submit).
 	get_expense_claim_advances(expense_claim, employee_advance)

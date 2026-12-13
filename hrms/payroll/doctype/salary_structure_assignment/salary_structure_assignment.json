@@ -185,17 +185,19 @@
   },
   {
    "collapsible": 1,
-   "depends_on": "employee",
+   "depends_on": "eval:doc.payroll_cost_centers && doc.payroll_cost_centers.length",
    "fieldname": "section_break_17",
    "fieldtype": "Section Break",
-   "label": "Payroll Cost Centers"
+   "label": "Legacy Payroll Cost Centers"
   },
   {
    "allow_on_submit": 1,
    "fieldname": "payroll_cost_centers",
    "fieldtype": "Table",
    "label": "Cost Centers",
-   "options": "Employee Cost Center"
+   "no_copy": 1,
+   "options": "Employee Cost Center",
+   "read_only": 1
   },
   {
    "fetch_from": "employee.grade",
