@@ -133,7 +133,7 @@ class TestPayrollEntry(HRMSTestSuite):
 	@HRMSTestSuite.change_settings(
 		"Payroll Settings", {"process_payroll_accounting_entry_based_on_employee": 0}
 	)
-	def test_payroll_entry_with_employee_cost_center(self):
+	def test_payroll_entry_ignores_assignment_cost_centers_when_its_cost_center_is_blank(self):
 		department = create_department("Cost Center Test")
 
 		employee1 = make_employee(
@@ -155,7 +155,6 @@ class TestPayrollEntry(HRMSTestSuite):
 			department=department,
 			company="_Test Company",
 			payment_account="Cash - _TC",
-			cost_center="Main - _TC",
 		)
 		je = frappe.db.get_value("Salary Slip", {"payroll_entry": pe.name}, "journal_entry")
 		jea = frappe.qb.DocType("Journal Entry Account")
@@ -167,67 +166,12 @@ class TestPayrollEntry(HRMSTestSuite):
 			.orderby(jea.cost_center)
 		).run()
 		expected_je = (
-			("_Test Payroll Payable - _TC", "Main - _TC", 0.0, 155600.0),
-			("Salary - _TC", "_Test Cost Center - _TC", 124800.0, 0.0),
-			("Salary - _TC", "_Test Cost Center 2 - _TC", 31200.0, 0.0),
-			("Salary Deductions - _TC", "_Test Cost Center - _TC", 0.0, 320.0),
-			("Salary Deductions - _TC", "_Test Cost Center 2 - _TC", 0.0, 80.0),
+			("_Test Payroll Payable - _TC", None, 0.0, 155600.0),
+			("Salary - _TC", None, 156000.0, 0.0),
+			("Salary Deductions - _TC", None, 0.0, 400.0),
 		)
 
 		self.assertEqual(je_entries, expected_je)
-
-	@HRMSTestSuite.change_settings(
-		"Payroll Settings", {"process_payroll_accounting_entry_based_on_employee": 0}
-	)
-	def test_employee_cost_center_breakup(self):
-		"""Test only the latest salary structure assignment is considered for cost center breakup"""
-		COMPANY = "_Test Company"
-		COST_CENTERS = {"_Test Cost Center - _TC": 60, "_Test Cost Center 2 - _TC": 40}
-		department = create_department("Cost Center Test")
-		employee = make_employee("test_emp1@example.com", department=department, company=COMPANY)
-		salary_structure = make_salary_structure(
-			"_Test Salary Structure 2",
-			"Monthly",
-			employee,
-			company=COMPANY,
-		)
-
-		# update cost centers in salary structure assignment for employee
-		new_assignment = frappe.db.get_value(
-			"Salary Structure Assignment",
-			{"employee": employee, "salary_structure": salary_structure.name, "docstatus": 1},
-			"name",
-		)
-		new_assignment = frappe.get_doc("Salary Structure Assignment", new_assignment)
-		new_assignment.payroll_cost_centers = []
-		for cost_center, percentage in COST_CENTERS.items():
-			new_assignment.append(
-				"payroll_cost_centers", {"cost_center": cost_center, "percentage": percentage}
-			)
-		new_assignment.save()
-
-		# make an old salary structure assignment to test and ensure old cost center mapping is excluded
-		old_assignment = frappe.copy_doc(new_assignment)
-		old_assignment.from_date = add_months(new_assignment.from_date, -1)
-		old_assignment.payroll_cost_centers = []
-		old_assignment.append("payroll_cost_centers", {"cost_center": "Main - _TC", "percentage": 100})
-		old_assignment.submit()
-
-		dates = get_start_end_dates("Monthly", nowdate())
-		pe = make_payroll_entry(
-			start_date=dates.start_date,
-			end_date=dates.end_date,
-			payable_account="_Test Payroll Payable - _TC",
-			currency="INR",
-			department=department,
-			company="_Test Company",
-			payment_account="Cash - _TC",
-			cost_center="Main - _TC",
-		)
-
-		# only new cost center breakup is considered
-		cost_centers = pe.get_payroll_cost_centers_for_employee(employee, "_Test Salary Structure 2")
-		self.assertEqual(cost_centers, COST_CENTERS)
 
 	def test_get_end_date(self):
 		self.assertEqual(get_end_date("2017-01-01", "monthly"), {"end_date": "2017-01-31"})
@@ -680,7 +624,7 @@ class TestPayrollEntry(HRMSTestSuite):
 	@HRMSTestSuite.change_settings(
 		"Payroll Settings", {"process_payroll_accounting_entry_based_on_employee": 1}
 	)
-	def test_employee_wise_bank_entry_with_cost_centers(self):
+	def test_employee_wise_bank_entry_uses_only_payroll_entry_cost_center(self):
 		department = create_department("Cost Center Test")
 		employee1 = make_employee(
 			"test_emp1@example.com",
@@ -718,30 +662,14 @@ class TestPayrollEntry(HRMSTestSuite):
 		)
 
 		expected_entries = [
-			# 100% in a single cost center
 			{
-				"party": employee1,
+				"party": employee,
 				"account": "_Test Payroll Payable - _TC",
-				"cost_center": "_Test Cost Center - _TC",
+				"cost_center": "Main - _TC",
 				"debit": 77800.0,
 				"credit": 0.0,
-			},
-			# 60% of 77800.0
-			{
-				"party": employee2,
-				"account": "_Test Payroll Payable - _TC",
-				"cost_center": "_Test Cost Center - _TC",
-				"debit": 46680.0,
-				"credit": 0.0,
-			},
-			# 40% of 77800.0
-			{
-				"party": employee2,
-				"account": "_Test Payroll Payable - _TC",
-				"cost_center": "_Test Cost Center 2 - _TC",
-				"debit": 31120.0,
-				"credit": 0.0,
-			},
+			}
+			for employee in (employee1, employee2)
 		]
 
 		self.assertEqual(debit_entries, expected_entries)
@@ -1208,7 +1136,7 @@ class TestPayrollEntry(HRMSTestSuite):
 		self.assertEqual(debit_row.debit, 10000)
 		self.assertFalse(debit_row.party)
 
-	def test_employer_contribution_jv_balances_with_cost_center_split_rounding(self):
+	def test_employer_contribution_jv_uses_only_payroll_entry_cost_center(self):
 		company = frappe.get_doc("Company", "_Test Company")
 		department = create_department("EC Rounding Test")
 		employee = make_employee("ec_jv_rounding@payroll.com", company=company.name, department=department)
@@ -1248,8 +1176,6 @@ class TestPayrollEntry(HRMSTestSuite):
 			department=department,
 		)
 
-		# 0.005 + 0.005 rounded per row would not equal the 0.01 credit,
-		# making the JE unbalanced and failing submission
 		employer_contribution_je = frappe.db.get_value(
 			"Journal Entry Account",
 			{"account": liability_account, "reference_name": payroll_entry.name, "docstatus": 1},
@@ -1260,6 +1186,7 @@ class TestPayrollEntry(HRMSTestSuite):
 		je_doc = frappe.get_doc("Journal Entry", employer_contribution_je)
 		self.assertEqual(flt(je_doc.total_debit, 2), 0.01)
 		self.assertEqual(flt(je_doc.total_credit, 2), 0.01)
+		self.assertEqual({row.cost_center for row in je_doc.accounts}, {"Main - _TC"})
 
 	def test_employee_benefits_accruals_in_salary_slip(self):
 		"""Test to verify

@@ -93,9 +93,6 @@ class SalaryStructureAssignment(Document):
 		self.set_payroll_payable_account()
 		validate_max_benefit_for_flexible_benefit(self.employee_benefits, self.max_benefits)
 
-		if not self.get("payroll_cost_centers"):
-			self.set_payroll_cost_centers()
-
 		self.validate_cost_centers()
 		self.warn_about_missing_opening_entries()
 		self.calculate_ctc_and_gross()
@@ -183,22 +180,6 @@ class SalaryStructureAssignment(Document):
 					},
 				)
 			self.payroll_payable_account = payroll_payable_account
-
-	@frappe.whitelist()
-	def set_payroll_cost_centers(self) -> None:
-		self.payroll_cost_centers = []
-		default_payroll_cost_center = self.get_payroll_cost_center()
-		if default_payroll_cost_center:
-			self.append(
-				"payroll_cost_centers", {"cost_center": default_payroll_cost_center, "percentage": 100}
-			)
-
-	def get_payroll_cost_center(self):
-		payroll_cost_center = frappe.db.get_value("Employee", self.employee, "payroll_cost_center")
-		if not payroll_cost_center and self.department:
-			payroll_cost_center = frappe.db.get_value("Department", self.department, "payroll_cost_center")
-
-		return payroll_cost_center
 
 	def validate_cost_centers(self):
 		if not self.get("payroll_cost_centers"):
