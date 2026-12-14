@@ -195,7 +195,6 @@ const companyDetails = createResource({
 	url: "hrms.api.get_company_cost_center_and_expense_account",
 	params: { company: expenseClaim.value.company },
 	onSuccess(data) {
-		expenseClaim.value.cost_center = data?.cost_center
 		expenseClaim.value.payable_account =
 			data?.default_expense_claim_payable_account ||
 			data?.default_payroll_payable_account
@@ -249,15 +248,6 @@ watch(
 		calculateTotalAdvance()
 	},
 	{ deep: true }
-)
-
-watch(
-	() => expenseClaim.value.cost_center,
-	() => {
-		expenseClaim?.value?.expenses?.forEach((expense) => {
-			expense.cost_center = expenseClaim.value.cost_center
-		})
-	}
 )
 
 // helper functions
@@ -447,9 +437,6 @@ function validateForm() {
 	expenseClaim.value.advances = expenseClaim?.value?.advances?.filter(
 		(advance) => advance.selected
 	)
-	expenseClaim?.value?.expenses?.forEach((expense) => {
-		expense.cost_center = expenseClaim.value.cost_center
-	})
 }
 
 function setExchangeRate() {

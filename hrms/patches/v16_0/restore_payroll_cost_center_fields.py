@@ -4,11 +4,8 @@
 """Bring back the payroll cost center custom fields removed by the retired
 `remove_cost_center_fields` patch.
 
-Payroll reads Employee and Department `payroll_cost_center` (custom fields that HRMS creates on
-install) when it splits salary costs, so they must exist again. Their values stay empty: payroll
-then books on the Payroll Entry's cost center, which defaults to the company's. The rest of the
-restoration (default cost centers, back-filling empty links) is done by ERPNext's
-`restore_cost_center` patch.
+Restore the Employee and Department custom field definitions for legacy records. This
+patch changes metadata only. Payroll uses the Cost Center entered on the Payroll Entry.
 """
 
 import frappe
