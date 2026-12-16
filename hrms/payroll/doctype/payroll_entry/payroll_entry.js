@@ -68,13 +68,15 @@ frappe.ui.form.on("Payroll Entry", {
 
 		// Get Employees belongs to a round still open for changes: a draft, or one sent back. An approver looking at
 		// a round that waits for approval does not see it (UX review, 6 Nov 2026).
-		const round_is_open =
-			!frm.doc.workflow_state || ["Plan Draft", "Plan Rejected"].includes(frm.doc.workflow_state);
+		const editable_state = ["Draft", "Returned for Changes", "Plan Draft", "Plan Rejected"].includes(
+			frm.doc.workflow_state
+		);
+		const round_is_open = !frm.doc.workflow_state || editable_state;
 		if (frm.doc.docstatus === 0 && !frm.is_new()) {
-			frm.page.clear_primary_action();
+			if (!frm.is_dirty()) frm.page.clear_primary_action();
 			if (round_is_open) {
 				frm.add_custom_button(__("Get Employees"), function () {
-					frm.events.get_employee_details(frm);
+					return frm.events.get_employee_details(frm);
 				}).toggleClass("btn-primary", !(frm.doc.employees || []).length);
 			}
 		}
@@ -84,7 +86,7 @@ frappe.ui.form.on("Payroll Entry", {
 			!frm.is_new() &&
 			frm.doc.employees?.length &&
 			frm.doc.status !== "Queued" &&
-			["Plan Draft", "Plan Rejected"].includes(frm.doc.workflow_state) &&
+			editable_state &&
 			frappe.get_list("Workflow", {
 				name: "Connect Operation Plan - Payroll Entry",
 				document_type: frm.doctype,
@@ -120,7 +122,7 @@ frappe.ui.form.on("Payroll Entry", {
 			!cint(frm.doc.salary_slips_created) &&
 			frm.doc.docstatus != 2
 		) {
-			if (frm.doc.docstatus == 0 && !frm.is_new()) {
+			if (frm.doc.docstatus == 0 && !frm.is_new() && !frm.is_dirty()) {
 				frm.page.clear_primary_action();
 				if (frm.doc.overtime_step === "Create") {
 					frm.add_custom_button(__("Create Overtime Slips"), () => {
@@ -180,11 +182,10 @@ frappe.ui.form.on("Payroll Entry", {
 			})
 			.then((r) => {
 				if (r.docs?.[0]?.employees) {
+					frm.refresh_field("employees");
+					frm.refresh_field("number_of_employees");
 					frm.dirty();
-					frm.save();
 				}
-
-				frm.refresh();
 
 				if (r.docs?.[0]?.validate_attendance) {
 					render_employee_attendance(frm, r.message);

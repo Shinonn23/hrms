@@ -58,6 +58,12 @@
 					{{ __('New {0}', [__(doctype)], props.doctype) }}
 				</h2>
 			</header>
+			<WorkflowRecipients
+				v-if="id && workflow?.hasWorkflow"
+				class="px-4"
+				:doc="documentResource.doc"
+				:state="status"
+			/>
 
 			<!-- Form -->
 			<div class="bg-white grow overflow-y-auto">
@@ -332,6 +338,7 @@ import {
 import FormField from "@/components/FormField.vue"
 import FileUploaderView from "@/components/FileUploaderView.vue"
 import WorkflowActionSheet from "@/components/WorkflowActionSheet.vue"
+import WorkflowRecipients from "@/components/WorkflowRecipients.vue"
 
 import { FileAttachment, guessStatusColor } from "@/composables"
 import useWorkflow from "@/composables/workflow"

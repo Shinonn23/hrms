@@ -20,6 +20,11 @@
 
 		<!-- Request Summary -->
 		<div class="w-full p-4 overflow-auto">
+			<WorkflowRecipients
+				v-if="workflow?.hasWorkflow"
+				:doc="document.doc"
+				:state="document.doc[workflow.getWorkflowStateField()]"
+			/>
 			<div class="flex flex-col items-center justify-center gap-5">
 				<div
 					v-for="field in fieldsWithValues"
@@ -138,6 +143,7 @@ import {
 import FormattedField from "@/components/FormattedField.vue"
 import FilePreviewModal from "@/components/FilePreviewModal.vue"
 import WorkflowActionSheet from "@/components/WorkflowActionSheet.vue"
+import WorkflowRecipients from "@/components/WorkflowRecipients.vue"
 
 import { getCompanyCurrency } from "@/data/currencies"
 import { formatCurrency } from "@/utils/formatters"

@@ -677,6 +677,16 @@ def get_workflow(doctype: str) -> dict:
 	return frappe.get_doc("Workflow", workflow)
 
 
+@frappe.whitelist()
+def get_workflow_recipients(doctype: str, docname: str) -> list[dict]:
+	"""Let the site's assignment provider supply the current names after a read check."""
+	providers = frappe.get_hooks("hrms_workflow_recipients")
+	if not providers or frappe.session.user == "Guest":
+		return []
+	doc = frappe.get_doc(doctype, docname, check_permission="read")
+	return frappe.get_attr(providers[-1])(doc)
+
+
 def get_workflow_state_field(doctype: str) -> str | None:
 	workflow_name = get_workflow_name(doctype)
 	if not workflow_name:
