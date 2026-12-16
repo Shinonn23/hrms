@@ -8,8 +8,9 @@
 		]"
 	>
 		<Button
-			v-if="props.view === 'form' || actions.length > 2"
-			@click="showTransitions()"
+			v-if="(props.view === 'form' && actions.length > 1) || actions.length > 2"
+			:disabled="applying"
+			@click="showActionSheet = true"
 			class="w-full rounded py-5 text-base disabled:bg-gray-700 disabled:text-white"
 			variant="solid"
 		>
@@ -22,30 +23,32 @@
 		<template v-else>
 			<Button
 				v-for="action in actions"
+				:key="action.data.action"
+				:disabled="applying"
 				class="w-full py-5"
 				:variant="action.variant"
 				:theme="action.theme"
-				@click="applyWorkflow({ workflowAction: action.text })"
+				@click="applyWorkflow(action.data)"
 			>
 				<template #prefix v-if="action.featherIcon">
 					<FeatherIcon :name="action.featherIcon" class="w-4" />
 				</template>
-				{{ __(action.text, null, props.doc?.doctype) }}
+				{{ action.text }}
 			</Button>
 		</template>
 	</div>
 
 	<ion-action-sheet
-		:buttons="actions"
+		:buttons="sheetButtons"
 		:is-open="showActionSheet"
-		@didDismiss="applyWorkflow({ event: $event })"
+		@didDismiss="applyWorkflow($event.detail.data)"
 	>
 	</ion-action-sheet>
 </template>
 
 <script setup>
 import { IonActionSheet, modalController } from "@ionic/vue"
-import { computed, ref, onMounted, inject } from "vue"
+import { computed, ref, watch, inject } from "vue"
 import { FeatherIcon } from "frappe-ui"
 
 const props = defineProps({
@@ -66,68 +69,58 @@ const props = defineProps({
 
 const emit = defineEmits(["workflow-applied"])
 
-let showActionSheet = ref(false)
-let actions = ref([])
-
+const showActionSheet = ref(false)
+const applying = ref(false)
+const actions = ref([])
 const __ = inject("$translate")
+const sheetButtons = computed(() => [...actions.value, { text: __("Dismiss"), role: "cancel" }])
 
-const getTransitions = async () => {
-	const transitions = await props.workflow.getTransitions(props.doc)
-	actions.value = transitions.map((transition) => {
-		let role = ""
-		let theme = "gray"
-		let variant = "subtle"
-		let icon = ""
-		let actionLabel = transition.toLowerCase()
+let revision = 0
+watch(
+	[
+		() => props.doc,
+		() => props.doc?.modified,
+		() => props.doc?.[props.workflow?.getWorkflowStateField()],
+	],
+	async ([doc]) => {
+		const version = ++revision
+		showActionSheet.value = false
+		actions.value = []
+		if (!doc?.name || !props.workflow) return
 
-		if (actionLabel.includes("reject") || actionLabel.includes("cancel")) {
-			role = "destructive"
-			theme = "red"
-			variant = "subtle"
-			icon = "x"
-		} else if (actionLabel.includes("approve")) {
-			theme = "green"
-			variant = "solid"
-			icon = "check"
-		}
-
-		return {
-			text: __(transition, null, props.doc?.doctype),
-			role: role,
-			theme: theme,
-			variant: variant,
-			featherIcon: icon,
-			data: {
-				action: transition,
-			},
-		}
-	})
-}
-
-const showTransitions = () => {
-	if (actions.value?.length > 0) {
-		// always add last action for dismissing the modal
-		actions.value.push({
-			text: __("Dismiss"),
-			role: "cancel",
+		const transitions = await props.workflow.getTransitions(doc)
+		if (version !== revision) return
+		actions.value = transitions.map((action) => {
+			const approve = /^approve/i.test(action)
+			const destructive = /^(reject|cancel)\b/i.test(action)
+			return {
+				text: __(action, null, doc.doctype),
+				role: destructive ? "destructive" : "",
+				theme: approve ? "green" : destructive ? "red" : "gray",
+				variant: approve ? "solid" : "subtle",
+				featherIcon: approve ? "check" : destructive ? "x" : "",
+				data: { action, version },
+			}
 		})
-	}
+	},
+	{ immediate: true }
+)
 
-	showActionSheet.value = true
-}
-
-const applyWorkflow = async ({ event = "", workflowAction = "" }) => {
-	const action = workflowAction || event.detail.data?.action
-	if (action) {
-		await props.workflow.applyWorkflow(props.doc, action)
-		modalController.dismiss()
-		emit("workflow-applied")
-	}
-
+const applyWorkflow = async (data) => {
 	showActionSheet.value = false
-}
+	if (!data?.action || data.version !== revision || applying.value) return
 
-onMounted(() => getTransitions())
+	applying.value = true
+	try {
+		await props.workflow.applyWorkflow(props.doc, data.action)
+		if (data.version !== revision) return
+		actions.value = []
+		if (props.view === "actionSheet") modalController.dismiss()
+		emit("workflow-applied")
+	} finally {
+		applying.value = false
+	}
+}
 </script>
 
 <style scoped>
