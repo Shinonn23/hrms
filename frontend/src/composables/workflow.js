@@ -1,5 +1,6 @@
 import { createResource, toast } from "frappe-ui"
 import { computed } from "vue"
+import { __ } from "@/plugins/translationsPlugin"
 import { userResource } from "@/data/user"
 
 export default function useWorkflow(doctype) {
@@ -20,23 +21,22 @@ export default function useWorkflow(doctype) {
 	}
 
 	const getDefaultState = (docstatus) => {
-		return workflowDoc.data?.states.find(
-			(state) => state.doc_status == docstatus
-		)
+		return workflowDoc.data?.states?.find((state) => state.doc_status == docstatus)?.state
 	}
 
 	const getTransitions = async (doc) => {
 		const transitions = createResource({
 			url: "frappe.model.workflow.get_transitions",
-			params: { doc: doc },
+			params: { doc, for_menu: true },
 			transform: (data) => {
-				const isSelfApproval = userResource?.data?.name == doc.owner
-
-				return data
+				const user = userResource.data?.name
+				// apply_workflow uses the last matching row for each action.
+				const matching = new Map(data.map((row) => [row.action, row]))
+				return [...matching.values()]
 					.filter(
-						(transition) => transition.allow_self_approval || !isSelfApproval
+						(row) => user === "Administrator" || row.allow_self_approval || user !== doc.owner
 					)
-					.map((transition) => transition.action)
+					.map((row) => row.action)
 			},
 		})
 
@@ -44,9 +44,7 @@ export default function useWorkflow(doctype) {
 	}
 
 	const getDocumentStateRoles = (state) => {
-		return workflowDoc.data?.states
-			.filter((s) => s.state == state)
-			.map((s) => s.allow_edit)
+		return workflowDoc.data?.states.filter((s) => s.state == state).map((s) => s.allow_edit)
 	}
 
 	const isReadOnly = (doc) => {
@@ -60,13 +58,14 @@ export default function useWorkflow(doctype) {
 	}
 
 	const applyWorkflow = async (doc, action) => {
-		const applyWorkflow = createResource({
+		const label = __(action, null, doc.doctype)
+		const request = createResource({
 			url: "frappe.model.workflow.apply_workflow",
 			params: { doc: doc, action: action },
 			onSuccess() {
 				toast({
-					title: "Success",
-					text: `Workflow action '${action}' applied successfully`,
+					title: __("Success"),
+					text: __("Completed {0}", [label]),
 					icon: "check-circle",
 					position: "bottom-center",
 					iconClasses: "text-green-500",
@@ -74,16 +73,15 @@ export default function useWorkflow(doctype) {
 			},
 			onError() {
 				toast({
-					title: "Error",
-					text: `Error applying workflow action: ${action}`,
+					title: __("Error"),
+					text: __("Could not complete {0}", [label]),
 					icon: "alert-circle",
 					position: "bottom-center",
 					iconClasses: "text-red-500",
 				})
-				console.log(`Error applying workflow action: ${action}`)
 			},
 		})
-		await applyWorkflow.reload()
+		await request.reload()
 	}
 
 	return {
