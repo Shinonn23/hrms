@@ -63,14 +63,14 @@ class LeaveAcrossAllocationsError(frappe.ValidationError):
 
 from frappe.model.document import Document
 
-WITHDRAWN_STATE = "Leave Withdrawn"
+WITHDRAWN_STATES = ("Withdrawn", "Leave Withdrawn")
 
 
 def without_withdrawn_leaves(query, leave_application):
 	"""A withdrawn request retains its draft docstatus for the workflow history."""
 	if frappe.get_meta("Leave Application").has_field("workflow_state"):
 		state = leave_application.workflow_state
-		return query.where(state.isnull() | (state != WITHDRAWN_STATE))
+		return query.where(state.isnull() | state.notin(WITHDRAWN_STATES))
 	return query
 
 
@@ -595,7 +595,7 @@ class LeaveApplication(Document):
 			"docstatus": ["!=", 2],
 		}
 		if frappe.get_meta("Leave Application").has_field("workflow_state"):
-			filters["workflow_state"] = ["!=", WITHDRAWN_STATE]
+			filters["workflow_state"] = ["not in", WITHDRAWN_STATES]
 
 		def _get_first_from_date(reference_date):
 			"""gets `from_date` of first leave application from previous consecutive leave applications"""
@@ -1213,7 +1213,7 @@ def get_leaves_pending_approval_for_period(
 	"""Returns leaves that are pending for approval"""
 	filters = {"employee": employee, "leave_type": leave_type, "docstatus": 0}
 	if frappe.get_meta("Leave Application").has_field("workflow_state"):
-		filters["workflow_state"] = ["!=", WITHDRAWN_STATE]
+		filters["workflow_state"] = ["not in", WITHDRAWN_STATES]
 	leaves = frappe.get_all(
 		"Leave Application",
 		filters=filters,
@@ -1481,7 +1481,7 @@ def add_leaves(events, start, end, filters=None):
 		]
 	)
 	if frappe.get_meta("Leave Application").has_field("workflow_state"):
-		filters.append(["workflow_state", "!=", WITHDRAWN_STATE])
+		filters.append(["workflow_state", "not in", WITHDRAWN_STATES])
 
 	fields = [
 		"name",
