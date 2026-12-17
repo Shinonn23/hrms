@@ -150,7 +150,7 @@
 					<Button
 						variant="solid"
 						class="py-5 w-full"
-						@click="cancelDocument"
+						@click="confirmCancellation"
 					>
 						{{ __("Yes") }}
 					</Button>
@@ -333,9 +333,9 @@ const updateDocumentStatus = (docstatus) => {
 	}
 }
 
-const cancelDocument = () => {
+const confirmCancellation = () => {
 	showCancelDialog.value = false
-	updateDocumentStatus({ docstatus: 2 })
+	updateDocumentStatus(2)
 }
 
 const openFormView = () => {
