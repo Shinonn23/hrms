@@ -43,7 +43,9 @@ class LeaveAllocation(Document):
 		self.validate_allocation_overlap()
 		self.validate_lwp()
 		set_employee_name(self)
-		self.set_total_leaves_allocated()
+		self.calculate_total_leaves_allocated()
+		if self.carry_forward:
+			self.set_carry_forwarded_leaves_in_previous_allocation()
 		self.validate_leave_days_and_dates()
 
 	def validate_leave_days_and_dates(self):
@@ -175,7 +177,7 @@ class LeaveAllocation(Document):
 			)
 
 	def validate_period(self):
-		if date_diff(self.to_date, self.from_date) <= 0:
+		if date_diff(self.to_date, self.from_date) < 0:
 			frappe.throw(_("To date cannot be before from date"))
 
 	def validate_lwp(self):
@@ -236,6 +238,11 @@ class LeaveAllocation(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def set_total_leaves_allocated(self):
+		self.check_permission("create" if self.is_new() else "write")
+		frappe.has_permission("Employee", "read", doc=self.employee, throw=True)
+		self.calculate_total_leaves_allocated()
+
+	def calculate_total_leaves_allocated(self):
 		self.unused_leaves = flt(
 			get_carry_forwarded_leaves(self.employee, self.leave_type, self.from_date, self.carry_forward),
 			self.precision("unused_leaves"),
@@ -247,9 +254,6 @@ class LeaveAllocation(Document):
 		)
 
 		self.limit_carry_forward_based_on_max_allowed_leaves()
-
-		if self.carry_forward:
-			self.set_carry_forwarded_leaves_in_previous_allocation()
 
 		if (
 			not self.total_leaves_allocated

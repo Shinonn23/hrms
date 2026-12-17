@@ -212,9 +212,14 @@ frappe.ui.form.on("Payroll Entry", {
 		) {
 			frm.events.add_bank_entry_button(frm);
 		} else if (frm.doc.salary_slips_created && frm.doc.status !== "Queued") {
-			frm.add_custom_button(__("Submit Salary Slip"), function () {
-				submit_salary_slip(frm);
-			}).addClass("btn-primary");
+			frm.add_custom_button(
+				__("Submit Salary Slip"),
+				function () {
+					submit_salary_slip(frm);
+				},
+				null,
+				"primary",
+			);
 		} else if (!frm.doc.salary_slips_created && frm.doc.status === "Failed") {
 			frm.add_custom_button(__("Create Salary Slips"), function () {
 				frm.trigger("create_salary_slip");
@@ -224,6 +229,8 @@ frappe.ui.form.on("Payroll Entry", {
 
 	add_bank_entry_button: function (frm) {
 		frm.call("has_bank_entries").then((r) => {
+			if (frm.is_dirty()) return;
+
 			if (!r.message.has_bank_entries) {
 				frm.add_custom_button(__("Make Bank Entry"), function () {
 					make_bank_entry(frm);

@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Avg
-from frappe.utils import cint, cstr, get_datetime, get_link_to_form, getdate, nowtime
+from frappe.utils import cint, cstr, get_datetime, get_link_to_form, get_time, getdate, nowtime
 
 
 class DuplicateInterviewRoundError(frappe.ValidationError):
@@ -111,7 +111,15 @@ class Interview(Document):
 	def reschedule_interview(
 		self, scheduled_on: datetime.date, from_time: datetime.time, to_time: datetime.time
 	) -> None:
-		if scheduled_on == self.scheduled_on and from_time == self.from_time and to_time == self.to_time:
+		self.check_permission("write")
+		if self.docstatus != 0:
+			frappe.throw(_("Only draft interviews can be rescheduled"), title=_("Not Allowed"))
+
+		if (
+			getdate(scheduled_on) == getdate(self.scheduled_on)
+			and get_time(from_time) == get_time(self.from_time)
+			and get_time(to_time) == get_time(self.to_time)
+		):
 			frappe.msgprint(
 				_("No changes found in timings."), indicator="orange", title=_("Interview Not Rescheduled")
 			)
@@ -178,6 +186,7 @@ def get_recipients(name, for_feedback=0):
 
 @frappe.whitelist()
 def get_feedback(interview: str) -> list[dict]:
+	frappe.has_permission("Interview", "read", interview, throw=True)
 	frappe.has_permission("Interview Feedback", "read", throw=True)
 
 	interview_feedback = frappe.qb.DocType("Interview Feedback")
@@ -385,6 +394,7 @@ def create_interview_feedback(data: str | dict, interview_name: str, interviewer
 def get_interviewer_list(
 	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict
 ) -> list:
+	frappe.has_permission("Interview", "read", throw=True)
 	filters = [
 		["Has Role", "parent", "like", f"%{txt}%"],
 		["Has Role", "role", "=", "interviewer"],
