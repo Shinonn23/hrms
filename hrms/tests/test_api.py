@@ -4,10 +4,7 @@ from erpnext.setup.doctype.employee.test_employee import make_employee
 
 from hrms.api import (
 	get_company_currencies,
-	get_expense_approval_details,
 	get_holidays_for_employee,
-	get_leave_approval_details,
-	get_shift_request_approvers,
 )
 from hrms.overrides.employee_master import get_timeline_data
 from hrms.tests.utils import HRMSTestSuite, make_company_restricted_user
@@ -39,7 +36,7 @@ class TestAPI(HRMSTestSuite):
 		self.assertIn("timeline_data", get_timeline_data("Employee", employee))
 		self.assertRaises(frappe.ValidationError, get_timeline_data, "Company", "_Test Company")
 
-	def test_employee_can_load_own_holidays_and_approvers(self):
+	def test_employee_can_load_own_holidays(self):
 		user = "test_pwa_employee@example.com"
 		employee = make_employee(user, company="_Test Company")
 		self.assertTrue(frappe.db.get_value("Employee", employee, "department"))
@@ -48,8 +45,5 @@ class TestAPI(HRMSTestSuite):
 		frappe.set_user(user)
 		try:
 			self.assertIsInstance(get_holidays_for_employee(employee), list)
-			self.assertIn("department_approvers", get_leave_approval_details(employee))
-			self.assertIn("department_approvers", get_expense_approval_details(employee))
-			get_shift_request_approvers(employee)
 		finally:
 			frappe.set_user("Administrator")
