@@ -6,14 +6,14 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cstr, flt, get_link_to_form, today
 
 import erpnext
 from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
 	validate_docs_for_voucher_types,
 )
-from erpnext.accounts.doctype.payment_entry.payment_entry import get_bank_cash_account
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_mode_of_payment_account
 from erpnext.accounts.general_ledger import make_gl_entries
 from erpnext.accounts.utils import (
 	create_gain_loss_journal,
@@ -25,7 +25,7 @@ import hrms
 from hrms.hr.utils import set_employee_name, validate_active_employee
 
 
-ROLES_ALLOWED_TO_CLAIM_FOR_OTHERS = {"HR User", "HR Manager", "Expense Approver"}
+SELF_SERVICE_ROLES = {"Employee", "Employee Self Service"}
 
 
 class MismatchError(frappe.ValidationError):
@@ -160,15 +160,22 @@ class ExpenseClaim(AccountsController):
 		if self.flags.ignore_permissions:
 			return
 
-		if employee_user != frappe.session.user and not (
-			set(frappe.get_roles()) & ROLES_ALLOWED_TO_CLAIM_FOR_OTHERS
-		):
+		if employee_user != frappe.session.user and not self.can_claim_for_others():
 			frappe.throw(
 				_("You are not allowed to create or modify an Expense Claim for Employee {0}").format(
 					self.employee
 				),
 				frappe.PermissionError,
 			)
+
+	def can_claim_for_others(self):
+		# write access from self-service roles is meant for the employee's own claims only
+		roles_with_write = {
+			perm.role
+			for perm in frappe.get_meta(self.doctype).permissions
+			if perm.write and not perm.permlevel
+		}
+		return bool((roles_with_write - SELF_SERVICE_ROLES) & set(frappe.get_roles()))
 
 	def validate_company_and_department(self):
 		if self.department:
@@ -337,7 +344,7 @@ class ExpenseClaim(AccountsController):
 
 		if self.is_paid and self.grand_total:
 			# payment entry
-			payment_account = get_bank_cash_account(self.mode_of_payment, self.company).get("account")
+			payment_account = get_mode_of_payment_account(self.mode_of_payment, self.company).get("account")
 			gl_entry.append(
 				self.get_gl_dict(
 					{
@@ -683,11 +690,12 @@ def get_outstanding_amount_for_claim(claim):
 
 @frappe.whitelist()
 def get_expense_claim_account_and_cost_center(expense_claim_type: str, company: str) -> dict:
+	frappe.has_permission("Expense Claim Type", "read", throw=True)
+	frappe.has_permission("Company", "select", doc=company, throw=True)
 	data = get_expense_claim_account(expense_claim_type, company)
 	return {"account": data.get("account"), "cost_center": None}
 
 
-@frappe.whitelist()
 def get_expense_claim_account(expense_claim_type: str, company: str) -> dict:
 	account = frappe.db.get_value(
 		"Expense Claim Account", {"parent": expense_claim_type, "company": company}, "default_account"
@@ -863,31 +871,33 @@ def get_expense_claim_advances(expense_claim, employee_advance):
 	advance_payments.sort(key=lambda x: x.get("creation"))
 	advance_payment_voucher_nos = [payment["voucher_no"] for payment in advance_payments]
 
-	claimed_payments = frappe.get_all(
-		"Advance Payment Ledger Entry",
-		filters={
-			"company": expense_claim.company,
-			"event": "Adjustment",
-			"against_voucher_no": ["in", advance_payment_voucher_nos],
-			"delinked": False,
-		},
-		fields=[
-			"against_voucher_type",
-			"against_voucher_no",
-			"amount",
-		],
-	)
-
-	adjustment_map = {}
-	for adjustment_entry in claimed_payments:
-		payment_reference = (adjustment_entry["against_voucher_type"], adjustment_entry["against_voucher_no"])
-		adjustment_map[payment_reference] = adjustment_map.get(payment_reference, 0) + abs(
-			adjustment_entry["amount"]
+	# one payment voucher can pay several advances, so count only claims against this advance
+	ec = frappe.qb.DocType("Expense Claim")
+	eca = frappe.qb.DocType("Expense Claim Advance")
+	claimed_payments = (
+		frappe.qb.from_(ec)
+		.join(eca)
+		.on(ec.name == eca.parent)
+		.select(eca.reference_type, eca.reference_name, Sum(eca.allocated_amount).as_("claimed_amount"))
+		.where(
+			(eca.employee_advance == employee_advance.name)
+			& (eca.reference_name.isin(advance_payment_voucher_nos) | (IfNull(eca.reference_name, "") == ""))
+			& (ec.approval_status == "Approved")
+			& (ec.docstatus == 1)
 		)
+		.groupby(eca.reference_type, eca.reference_name)
+	).run(as_dict=True)
+
+	claimed_map = {(d.reference_type, d.reference_name): flt(d.claimed_amount) for d in claimed_payments}
+	# claims made before v16 have no payment reference, so count them against the oldest payments first
+	unreferenced_claimed_amount = sum(flt(d.claimed_amount) for d in claimed_payments if not d.reference_name)
 
 	for advance in advance_payments:
 		paid_amount = flt(advance["amount"])
-		claimed_amount = adjustment_map.get((advance["voucher_type"], advance["voucher_no"]), 0)
+		claimed_amount = claimed_map.get((advance["voucher_type"], advance["voucher_no"]), 0)
+		legacy_claimed_amount = min(paid_amount - claimed_amount, unreferenced_claimed_amount)
+		claimed_amount += legacy_claimed_amount
+		unreferenced_claimed_amount -= legacy_claimed_amount
 		unclaimed_amount = paid_amount - claimed_amount
 		return_amount = flt(employee_advance.return_amount)
 		allocated_amount = get_allocation_amount(
