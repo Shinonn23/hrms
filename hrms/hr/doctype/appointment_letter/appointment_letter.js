@@ -90,6 +90,12 @@ async function set_default_template(frm) {
 }
 
 function email_appointment_letter(frm) {
+	if (
+		frappe.boot.document_print_format_modules?.length &&
+		!frappe.meta.get_print_formats(frm.doctype).includes(frm.doc.appointment_letter_print_format)
+	) {
+		return frappe.msgprint(__("Select an approved print format before emailing this letter."));
+	}
 	hrms.print_utils.email_with_print(frm, {
 		print_format: frm.doc.appointment_letter_print_format,
 		subject: __("Letter of Appointment - {0}", [frm.doc.applicant_name]),
@@ -117,6 +123,18 @@ function appointment_letter_message(doc) {
 }
 
 function render_appointment_letter_preview(frm) {
+	// A restricted site may not publish the upstream default. Never change saved letters.
+	const formats = frappe.meta.get_print_formats(frm.doctype);
+	if (frappe.boot.document_print_format_modules?.length && !formats.includes(frm.doc.appointment_letter_print_format)) {
+		if (frm.is_new() && frm.doc.appointment_letter_print_format === "Appointment Letter Classic") {
+			frm.doc.appointment_letter_print_format = null;
+			frm.refresh_field("appointment_letter_print_format");
+		}
+		if (!formats.length) {
+			frm.set_intro(__("No approved print format is available for this document."), "orange");
+		}
+		return hrms.print_utils.render_print_preview(frm, "appointment_letter_preview", null);
+	}
 	hrms.print_utils.render_print_preview(
 		frm,
 		"appointment_letter_preview",

@@ -346,16 +346,30 @@ def get_leave_status(employee_company_map: dict[str, str]) -> dict[str, dict]:
 	lookahead_end = add_days(today, RETURN_LOOKAHEAD_DAYS)
 
 	leaves = {}
+	# The local workflow also submits closed rejections. Only approved leave is public.
+	approval = (
+		{"workflow_state": "Approved"}
+		if frappe.get_meta("Leave Application").has_field("workflow_state")
+		else {}
+	)
 	for leave in frappe.get_all(
 		"Leave Application",
 		filters={
 			"employee": ["in", list(employee_company_map)],
-			"status": "Approved",
+			**approval,
 			"docstatus": 1,
 			"from_date": ["<=", lookahead_end],
 			"to_date": [">=", today],
 		},
-		fields=["employee", "from_date", "to_date", "half_day", "half_day_date"],
+		fields=[
+			"employee",
+			"from_date",
+			"to_date",
+			"half_day",
+			"half_day_date",
+			"half_day_2",
+			"half_day_date_2",
+		],
 		limit=0,
 	):
 		leaves.setdefault(leave.employee, []).append(leave)
@@ -399,7 +413,12 @@ def get_leave_on(day: date, leaves: list[frappe._dict]) -> frappe._dict | None:
 
 
 def is_half_day(leave: frappe._dict, day: date) -> bool:
-	return bool(leave.half_day) and (leave.from_date == leave.to_date or leave.half_day_date == day)
+	return bool(
+		leave.half_day
+		and (leave.from_date == leave.to_date or leave.half_day_date == day)
+		or leave.get("half_day_2")
+		and leave.half_day_date_2 == day
+	)
 
 
 def is_on_full_leave(day: date, leaves: list[frappe._dict]) -> bool:

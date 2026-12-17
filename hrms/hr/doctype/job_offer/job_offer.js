@@ -157,6 +157,12 @@ function add_email_button(frm) {
 }
 
 function email_offer_letter(frm) {
+	if (
+		frappe.boot.document_print_format_modules?.length &&
+		!frappe.meta.get_print_formats(frm.doctype).includes(frm.doc.offer_letter_print_format)
+	) {
+		return frappe.msgprint(__("Select an approved print format before emailing this letter."));
+	}
 	hrms.print_utils.email_with_print(frm, {
 		print_format: frm.doc.offer_letter_print_format || "Job Offer Classic",
 		subject: __("Offer of Employment - {0}", [frm.doc.designation]),
@@ -166,6 +172,18 @@ function email_offer_letter(frm) {
 }
 
 function render_offer_letter_preview(frm) {
+	// A restricted site may not publish the upstream default. Never change saved letters.
+	const formats = frappe.meta.get_print_formats(frm.doctype);
+	if (frappe.boot.document_print_format_modules?.length && !formats.includes(frm.doc.offer_letter_print_format)) {
+		if (frm.is_new() && frm.doc.offer_letter_print_format === "Job Offer Classic") {
+			frm.doc.offer_letter_print_format = null;
+			frm.refresh_field("offer_letter_print_format");
+		}
+		if (!formats.length) {
+			frm.set_intro(__("No approved print format is available for this document."), "orange");
+		}
+		return hrms.print_utils.render_print_preview(frm, "offer_letter_preview", null);
+	}
 	hrms.print_utils.render_print_preview(
 		frm,
 		"offer_letter_preview",
