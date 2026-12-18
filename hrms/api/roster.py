@@ -43,9 +43,25 @@ def _validate_shift_filters(shift_filters: dict[str, str]) -> None:
 			)
 
 
+FILTER_DOCTYPES = (
+	"Company",
+	"Department",
+	"Branch",
+	"Designation",
+	"Shift Type",
+	"Shift Location",
+)
+
+
 @frappe.whitelist()
 def get_default_company() -> str:
 	return frappe.defaults.get_user_default("Company")
+
+
+@frappe.whitelist()
+def get_permitted_filter_doctypes() -> list[str]:
+	"""Return the filter doctypes the user can list, so the roster only loads those filters."""
+	return [doctype for doctype in FILTER_DOCTYPES if frappe.has_permission(doctype, "select")]
 
 
 @frappe.whitelist()
@@ -249,6 +265,10 @@ def insert_shift(
 		frappe.db.exists(dict({"start_date": add_days(end_date, 1)}, **filters)) if end_date else None
 	)
 
+	if prev_shift or next_shift:
+		# Adjacent assignments are extended with db.set_value, which skips validation.
+		validate_new_shift_dates(employee, company, shift_type, start_date, end_date, status, shift_location)
+
 	if prev_shift:
 		frappe.has_permission("Shift Assignment", "write", prev_shift, throw=True)
 		if next_shift:
@@ -265,6 +285,29 @@ def insert_shift(
 
 	else:
 		create_shift_assignment(employee, company, shift_type, start_date, end_date, status, shift_location)
+
+
+def validate_new_shift_dates(
+	employee: str,
+	company: str,
+	shift_type: str,
+	start_date: str,
+	end_date: str | None,
+	status: str,
+	shift_location: str | None = None,
+) -> None:
+	frappe.get_doc(
+		{
+			"doctype": "Shift Assignment",
+			"employee": employee,
+			"company": company,
+			"shift_type": shift_type,
+			"start_date": start_date,
+			"end_date": end_date,
+			"status": status,
+			"shift_location": shift_location,
+		}
+	).validate()
 
 
 def get_holidays(month_start: str, month_end: str, employee_filters: dict[str, str]) -> dict[str, list[dict]]:

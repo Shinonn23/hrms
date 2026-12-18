@@ -26,8 +26,10 @@ class EmployeeAdvance(Document):
 		# currency the company's currency is used
 		if not self.currency and self.company:
 			self.currency = erpnext.get_company_currency(self.company)
+		self.validate_advance_amount()
 		self.validate_advance_account_currency()
 		self.validate_advance_account_type()
+		self.reset_settlement_amounts()
 		self.set_status()
 		self.set_pending_amount()
 
@@ -77,6 +79,13 @@ class EmployeeAdvance(Document):
 	def publish_update(self):
 		employee_user = frappe.db.get_value("Employee", self.employee, "user_id", cache=True)
 		hrms.refetch_resource("hrms:employee_advance_balance", employee_user)
+
+	def validate_advance_amount(self):
+		if flt(self.advance_amount) <= 0:
+			frappe.throw(_("Advance Amount must be greater than zero."))
+
+	def reset_settlement_amounts(self):
+		self.paid_amount = self.base_paid_amount = self.claimed_amount = self.return_amount = 0
 
 	def validate_advance_account_type(self):
 		if not self.advance_account:
@@ -267,6 +276,8 @@ def create_return_through_additional_salary(doc: str | dict | Document) -> Docum
 	if isinstance(doc, str):
 		doc = frappe._dict(json.loads(doc))
 
+	frappe.has_permission("Employee Advance", "read", doc=doc.name, throw=True)
+
 	additional_salary = frappe.new_doc("Additional Salary")
 	additional_salary.employee = doc.employee
 	additional_salary.currency = doc.currency
@@ -290,6 +301,16 @@ def make_return_entry(
 	mode_of_payment: str | None = None,
 	bank_account: str | None = None,
 ) -> dict:
+	advance = frappe.get_doc("Employee Advance", employee_advance_name)
+	advance.check_permission("read")
+	frappe.has_permission("Journal Entry", "create", throw=True)
+
+	# the return is built from the advance itself, not from caller-supplied values
+	employee, company, currency = advance.employee, advance.company, advance.currency
+	advance_account, mode_of_payment = advance.advance_account, advance.mode_of_payment
+	if bank_account:
+		validate_return_bank_account(bank_account, advance)
+
 	bank_cash_account = get_same_currency_bank_cash_account(company, currency, mode_of_payment, bank_account)
 
 	if not (bank_cash_account.get("account") or bank_cash_account.get("name")):
@@ -343,6 +364,25 @@ def make_return_entry(
 	return je.as_dict()
 
 
+def validate_return_bank_account(account: str, advance: Document) -> None:
+	frappe.has_permission("Account", "select", account, throw=True)
+	details = frappe.db.get_value(
+		"Account", account, ["company", "account_currency", "account_type", "is_group"], as_dict=True
+	)
+	if (
+		not details
+		or details.company != advance.company
+		or details.account_currency != advance.currency
+		or details.account_type not in ("Bank", "Cash")
+		or details.is_group
+	):
+		frappe.throw(
+			_("Bank/Cash Account {0} must be a {1} Bank or Cash account of company {2}").format(
+				frappe.bold(account), frappe.bold(advance.currency), frappe.bold(advance.company)
+			)
+		)
+
+
 def get_same_currency_bank_cash_account(company, currency, mode_of_payment=None, account=None):
 	company_currency = erpnext.get_company_currency(company)
 	if currency == company_currency:
@@ -354,9 +394,9 @@ def get_same_currency_bank_cash_account(company, currency, mode_of_payment=None,
 		)
 
 	if not account and mode_of_payment:
-		from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_mode_of_payment_account
 
-		account = get_bank_cash_account(mode_of_payment, company).get("account")
+		account = get_mode_of_payment_account(mode_of_payment, company).get("account")
 
 	if not account:
 		accounts = frappe.get_all(

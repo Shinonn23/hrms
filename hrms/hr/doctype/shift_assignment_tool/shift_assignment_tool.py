@@ -209,7 +209,7 @@ class ShiftAssignmentTool(Document):
 		frappe.publish_realtime(
 			event,
 			message={"success": success, "failure": failure},
-			doctype="Shift Assignment Tool",
+			user=frappe.session.user,
 			after_commit=True,
 		)
 

@@ -28,6 +28,7 @@ from hrms.hr.doctype.leave_application.leave_application import (
 	LeaveDayBlockedError,
 	NotAnOptionalHoliday,
 	OverlapError,
+	get_events,
 	get_leave_allocation_records,
 	get_leave_balance_on,
 	get_leave_details,
@@ -42,8 +43,13 @@ from hrms.payroll.doctype.salary_slip.test_salary_slip import (
 	make_holiday_list,
 	make_leave_application,
 )
-from hrms.tests.test_utils import add_date_to_holiday_list, get_first_sunday
-from hrms.tests.utils import HRMSTestSuite
+from hrms.tests.test_utils import (
+	add_date_to_holiday_list,
+	create_department,
+	get_first_sunday,
+	get_non_holiday_date,
+)
+from hrms.tests.utils import HRMSTestSuite, make_user
 
 
 class TestLeaveApplication(HRMSTestSuite):
@@ -476,9 +482,17 @@ class TestLeaveApplication(HRMSTestSuite):
 		application.insert()
 
 	def test_overlap_with_half_day_on_today(self):
+		from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+
 		self._clear_roles()
 
 		from frappe.utils.user import add_role
+
+		# a NULL half_day_date on the full day leave coerces to today (getdate(None)), so
+		# the overlap must be exercised on today itself; make today a working day so the
+		# test still holds when the suite runs on a weekend
+		holiday_list = get_holiday_list_for_employee(get_employee().name)
+		frappe.db.delete("Holiday", {"parent": holiday_list, "holiday_date": nowdate()})
 
 		add_role("test@example.com", "Employee")
 		frappe.set_user("test@example.com")
@@ -498,9 +512,7 @@ class TestLeaveApplication(HRMSTestSuite):
 		application.from_date = application.to_date = nowdate()
 		application.insert()
 
-		# half day leave on the same day must overlap regardless of the date:
-		# a NULL half_day_date on the existing full day leave coerces to today via
-		# getdate(None), so the date must not be the only thing distinguishing them
+		# a half day leave on the same day must overlap the existing full day leave
 		application = self.get_application(self.leave_application)
 		application.from_date = application.to_date = nowdate()
 		application.half_day = 1
@@ -1129,18 +1141,19 @@ class TestLeaveApplication(HRMSTestSuite):
 		)
 
 		create_carry_forwarded_allocation(employee, leave_type)
+		half_day_date = get_non_holiday_date(employee.name, nowdate())
 		# when existing attendance is half day
 		attendance_name = mark_attendance(
-			employee=employee.name, attendance_date=nowdate(), status="Half Day", half_day_status="Absent"
+			employee=employee.name, attendance_date=half_day_date, status="Half Day", half_day_status="Absent"
 		)
 		leave_application = make_leave_application(
 			employee.name,
-			nowdate(),
-			nowdate(),
+			half_day_date,
+			half_day_date,
 			leave_type.name,
 			submit=True,
 			half_day=1,
-			half_day_date=nowdate(),
+			half_day_date=half_day_date,
 		)
 		attendance = frappe.get_value(
 			"Attendance",
@@ -1162,17 +1175,19 @@ class TestLeaveApplication(HRMSTestSuite):
 		)
 
 		create_carry_forwarded_allocation(employee, leave_type)
+		half_day_date = get_non_holiday_date(employee.name, nowdate())
 		# when existing attendance is absent
-		attendance_name = mark_attendance(employee=employee.name, attendance_date=nowdate(), status="Absent")
-
+		attendance_name = mark_attendance(
+			employee=employee.name, attendance_date=half_day_date, status="Absent"
+		)
 		leave_application = make_leave_application(
 			employee.name,
-			add_days(nowdate(), -3),
-			add_days(nowdate(), 3),
+			add_days(half_day_date, -3),
+			add_days(half_day_date, 3),
 			leave_type.name,
 			submit=True,
 			half_day=1,
-			half_day_date=nowdate(),
+			half_day_date=half_day_date,
 		)
 		attendance = frappe.get_value(
 			"Attendance",
@@ -1194,35 +1209,36 @@ class TestLeaveApplication(HRMSTestSuite):
 			expire_carry_forwarded_leaves_after_days=90,
 		)
 		create_carry_forwarded_allocation(employee, leave_type)
+		half_day_date = get_non_holiday_date(employee.name, nowdate())
 		# attendance from one half leave
 		first_leave_application = make_leave_application(
 			employee.name,
-			nowdate(),
-			nowdate(),
+			half_day_date,
+			half_day_date,
 			leave_type.name,
 			submit=True,
 			half_day=1,
-			half_day_date=nowdate(),
+			half_day_date=half_day_date,
 		)
 		half_day_status_after_first_application = frappe.get_value(
 			"Attendance",
-			filters={"attendance_date": nowdate(), "leave_application": first_leave_application.name},
+			filters={"attendance_date": half_day_date, "leave_application": first_leave_application.name},
 			fieldname="half_day_status",
 		)
 		# default is present
 		self.assertEqual(half_day_status_after_first_application, "Present")
 		second_leave_application = make_leave_application(
 			employee.name,
-			nowdate(),
-			nowdate(),
+			half_day_date,
+			half_day_date,
 			leave_type.name,
 			submit=True,
 			half_day=1,
-			half_day_date=nowdate(),
+			half_day_date=half_day_date,
 		)
 		half_day_status_after_second_application = frappe.get_value(
 			"Attendance",
-			filters={"attendance_date": nowdate(), "leave_application": second_leave_application.name},
+			filters={"attendance_date": half_day_date, "leave_application": second_leave_application.name},
 			fieldname="half_day_status",
 		)
 		# the status should remain unchanged after creating second half day leave application
@@ -1313,6 +1329,39 @@ class TestLeaveApplication(HRMSTestSuite):
 		self.assertEqual(application.total_leave_days, 3)
 
 
+
+	def test_calendar_shows_other_employees_leaves_only_to_permitted_users(self):
+		frappe.db.set_single_value("HR Settings", "show_leaves_of_all_department_members_in_calendar", 1)
+		department = create_department("Leave Calendar Test")
+		employee = make_employee(
+			"leave_calendar_owner@example.com",
+			"_Test Company",
+			department=department,
+			create_user_permission=0,
+		)
+		make_employee(
+			"leave_calendar_colleague@example.com",
+			"_Test Company",
+			department=department,
+			create_user_permission=0,
+		)
+		outsider = make_user("leave_calendar_outsider@example.com", "Accounts User")
+		make_allocation_record(employee, from_date="2026-04-01", to_date="2027-03-31")
+		leave_application = make_leave_application(
+			employee,
+			from_date="2026-04-20",
+			to_date="2026-04-20",
+			leave_type="_Test Leave Type",
+			status="Open",
+			submit=False,
+		)
+
+		with self.set_user("leave_calendar_colleague@example.com"):
+			events = get_events("2026-04-01", "2026-04-30", "[]")
+			self.assertIn(leave_application.name, [event["name"] for event in events])
+
+		with self.set_user(outsider):
+			self.assertRaises(frappe.PermissionError, get_events, "2026-04-01", "2026-04-30", "[]")
 
 
 def create_carry_forwarded_allocation(employee, leave_type, date=None):

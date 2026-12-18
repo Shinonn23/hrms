@@ -26,7 +26,7 @@ class Goal(NestedSet):
 
 		validate_active_employee(self.employee)
 		self.validate_parent_fields()
-		self.validate_from_to_dates(self.start_date, self.end_date)
+		self.validate_from_to_dates("start_date", "end_date")
 		self.validate_progress()
 		self.set_status()
 
@@ -139,6 +139,9 @@ def get_children(doctype: str, parent: str, is_root: bool = False, **filters) ->
 	query_filters = [["status", "!=", "Archived"]]
 	query_or_filters = []
 
+	if filters.get("company"):
+		query_filters.append(["company", "=", filters.get("company")])
+
 	if filters.get("employee"):
 		query_filters.append(["employee", "=", filters.get("employee")])
 
@@ -248,8 +251,7 @@ def update_status(status: str, goals: str | list) -> None:
 def add_tree_node():
 	from frappe.desk.treeview import make_tree_args
 
-	args = frappe.form_dict
-	args = make_tree_args(**args)
+	args = make_tree_args(**{**frappe.form_dict, "doctype": "Goal"})
 
 	if args.parent_goal == "All Goals" or not frappe.db.exists("Goal", args.parent_goal):
 		args.parent_goal = None
